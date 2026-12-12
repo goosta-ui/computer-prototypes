@@ -1,0 +1,39 @@
+name: Build e deploy
+on:
+  push:
+    branches: [main]
+    paths: [prototypes/**, learnings/**, scripts/**]
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install markdown
+      - run: python scripts/build_site.py
+      - name: Commit do índice
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add learnings/INDEX.md
+          git diff --cached --quiet || (git commit -m "Atualiza índice de aprendizados" && git push)
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
