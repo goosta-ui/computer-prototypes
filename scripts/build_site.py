@@ -27,7 +27,7 @@ cards.sort(reverse=True)
 (out / "index.html").write_text(page("Protótipos", "<h1>Protótipos</h1><div class='g'>" + "".join(c for _, c in cards) + "</div>"))
 (out / "learnings").mkdir()
 items = []
-for f in sorted((root / "learnings").glob("*.md"), reverse=True):
+for f in sorted((root / "learnings").glob("2*.md"), reverse=True):
     meta, body = front(f.read_text())
     title = meta.get("title", f.stem)
     (out / "learnings" / f"{f.stem}.html").write_text(page(title, f"<h1>{html.escape(title)}</h1><p class='t'>{meta.get('date','')}</p>" + markdown.markdown(body), "../"))
