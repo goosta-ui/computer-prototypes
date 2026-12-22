@@ -8,7 +8,7 @@
 :root{--bg:#e8e8e8;--p:#f6f6f6;--b:#cfcfcf;--t:#1e1e1e;--m:#6c6c6c;--a:#262626;--ac:#fff;--hov:#dadada;--blue:#3d63ff;--orange:#f08a1c}
 [data-theme=dark]{--bg:#121212;--p:#1c1c1c;--b:#2c2c2c;--t:#eee;--m:#8a8a8a;--a:#d6ff3d;--ac:#000;--hov:#262626}
 *{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--t);font:13px/1.4 system-ui,sans-serif;display:grid;grid-template-columns:272px 1fr 304px;grid-template-rows:48px 1fr 200px;height:100vh}
+body{margin:0;background:var(--bg);color:var(--t);font:13px/1.4 system-ui,sans-serif;display:grid;grid-template-columns:272px minmax(0,1fr) 304px;grid-template-rows:48px minmax(0,1fr) clamp(120px,22vh,200px);height:100vh}
 header{grid-column:1/4;display:flex;align-items:center;gap:8px;padding:0 14px;border-bottom:1px solid var(--b)}
 header h1{font-size:13px;margin:0 auto 0 0;letter-spacing:.08em}
 button,select,input,textarea{background:var(--p);color:var(--t);border:1px solid var(--b);border-radius:6px;padding:6px 9px;font:inherit}
@@ -31,9 +31,12 @@ input:disabled{opacity:.55}
 .g i{position:absolute;top:4px;width:7px;height:7px;border-radius:50%;display:none}
 .g i.dm{left:4px;background:var(--blue)}.g i.df{right:4px;background:var(--orange)}.g.m i.dm,.g.f i.df{display:block}
 /* centro */
-main{background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;overflow:auto;color:#222;position:relative}
+main{background:#fff;overflow:hidden;color:#222;position:relative;min-width:0;min-height:0}
 #cur{position:absolute;top:10px;left:14px;font-size:13px;color:#555}
-#ed{background:#fff;cursor:crosshair;touch-action:none;box-shadow:0 0 0 1px #d8d8d8}
+#ed{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none}
+#dock{position:absolute;left:8px;right:8px;bottom:8px;display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;text-align:center}
+#dock>*{pointer-events:auto}#hint{background:#ffffffd9;border-radius:6px;padding:1px 8px}
+#zoom{position:absolute;top:8px;right:8px;display:flex;gap:4px}#zoom button{background:#f2f2f2;color:#222;border-color:#ddd;padding:4px 9px}#zoom button:hover{background:#e6e6e6}
 #tools{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;background:#f2f2f2;border:1px solid #ddd;border-radius:10px;padding:6px}
 #tools button{width:38px;height:38px;padding:4px;display:flex;align-items:center;justify-content:center;background:#fff;border-color:#d4d4d4}
 #tools button.on{background:#222}#tools button.on canvas{filter:invert(1)}
@@ -75,8 +78,11 @@ small{color:var(--m)}
 <main>
 <div id="cur"></div>
 <canvas id="ed"></canvas>
+<div id="zoom"><button id="zOut" title="Reduzir">−</button><button id="zFit" title="Ajustar à tela (tecla 0)">Ajustar</button><button id="zIn" title="Ampliar">+</button></div>
+<div id="dock">
 <div id="tools" class="modonly"></div>
-<small id="hint">Clique/arraste para desenhar · botão direito ou Shift para apagar · teclas 1-9 trocam o módulo · Ctrl + letra pula para o glifo</small>
+<small id="hint">Clique/arraste para desenhar · botão direito ou Shift para apagar · teclas 1-9 trocam o módulo · Ctrl/⌘ + rolagem ou pinça: zoom · Espaço + arrastar: mover · 0: ajustar</small>
+</div>
 </main>
 
 <aside id="right">
@@ -231,23 +237,49 @@ function outline(g,f){const out=[];const top=P.rows-P.desc;const ox=P.spacing*U/
   return out}
 
 // ================= EDITOR =================
+// visualização: o quadro ocupa toda a área branca; zoom e arraste são internos
+let VIEW={key:'',s:1,ox:0,oy:0},CW=0,CH=0;
+function setupCanvas(){const d=window.devicePixelRatio||1;CW=Math.max(50,ed.clientWidth);CH=Math.max(50,ed.clientHeight);
+  const w=Math.round(CW*d),h=Math.round(CH*d);if(ed.width!==w)ed.width=w;if(ed.height!==h)ed.height=h;ctx.setTransform(d,0,0,d,0,0);
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,CW,CH);ctx.lineWidth=1;ctx.font='11px system-ui'}
+// enquadra a caixa [x0,x1]x[y0,y1] (y para cima) no espaço livre
+function fitView(key,x0,y0,x1,y1,max){key+='|'+CW+'x'+CH+'|'+dock.offsetHeight;if(VIEW.key===key)return;
+  const top=44,bot=dock.offsetHeight+20,aw=Math.max(40,CW-64),ah=Math.max(40,CH-top-bot);
+  const sc=Math.min(aw/(x1-x0||1),ah/(y1-y0||1),max||1e9);
+  VIEW={key,s:sc,ox:CW/2-(x0+x1)/2*sc,oy:top+ah/2+(y0+y1)/2*sc}}
+function zoomAt(k,px=CW/2,py=CH/2){const base=Math.max(.01,VIEW.s),ns=Math.max(P.vec?.02:4,Math.min(P.vec?40:600,base*k));k=ns/base;
+  VIEW.ox=px-(px-VIEW.ox)*k;VIEW.oy=py-(py-VIEW.oy)*k;VIEW.s=ns;drawEd()}
+const fitNow=()=>{VIEW.key='';drawEd()};
 const ed=document.getElementById('ed'),ctx=ed.getContext('2d');let CS=40;
 function drawEd(){if(P.vec){drawVec();return}
-  const g=P.glyphs[cur];CS=Math.min(56,Math.floor(560/P.rows));ed.width=g.w*CS+1;ed.height=P.rows*CS+1;
-  ctx.fillStyle='#fff';ctx.fillRect(0,0,ed.width,ed.height);ctx.lineWidth=1;
-  ctx.strokeStyle='#e6e6e6';for(let x=0;x<=g.w;x++){ctx.beginPath();ctx.moveTo(x*CS+.5,0);ctx.lineTo(x*CS+.5,ed.height);ctx.stroke()}
-  for(let y=0;y<=P.rows;y++){ctx.beginPath();ctx.moveTo(0,y*CS+.5);ctx.lineTo(ed.width,y*CS+.5);ctx.stroke()}
-  ctx.font='11px system-ui';
-  const hl=(u,c,label,dash)=>{const y=(P.rows-P.desc-u/U)*CS+.5;ctx.strokeStyle=c;ctx.setLineDash(dash?[5,4]:[]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(ed.width,y);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=c;ctx.fillText(label,5,Math.max(12,y-4))};
+  const g=P.glyphs[cur];setupCanvas();
+  fitView('m|'+cur+'|'+g.w+'x'+P.rows+'|'+P.desc,0,0,g.w,P.rows,90);
+  CS=VIEW.s;const ox=VIEW.ox,oy=VIEW.oy-P.rows*CS,bw=g.w*CS,bh=P.rows*CS;
+  ctx.strokeStyle='#e6e6e6';for(let x=0;x<=g.w;x++){ctx.beginPath();ctx.moveTo(ox+x*CS,oy);ctx.lineTo(ox+x*CS,oy+bh);ctx.stroke()}
+  for(let y=0;y<=P.rows;y++){ctx.beginPath();ctx.moveTo(ox,oy+y*CS);ctx.lineTo(ox+bw,oy+y*CS);ctx.stroke()}
+  ctx.fillStyle='#111';paintGlyph(ctx,g,CS,ox,oy);
+  const hl=(u,c,label,dash)=>{const y=oy+(P.rows-P.desc-u/U)*CS;ctx.strokeStyle=c;ctx.setLineDash(dash?[5,4]:[]);ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(CW,y);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=c;ctx.fillText(label,8,y-4)};
   hl((P.rows-P.desc)*U,'#7c8db5','Ascender',1);hl(capH(),'#3d63ff','Maiúsculas',1);hl(xH(),'#1a9d5b','Altura x',1);hl(0,'#3d63ff','Linha de base');hl(-P.desc*U,'#7c8db5','Descender',1);
-  ctx.fillStyle='#111';paintGlyph(ctx,g,CS,0,0);
   document.getElementById('cur').textContent=(cur===' '?'espaço':cur)+'  ·  '+(g.name||uname(cur))+'  ·  U+'+hex4(cur);
   document.getElementById('gw').value=g.w;refreshThumb(cur);gPanel()}
 function paintGlyph(c,g,s,ox,oy){for(const key in g.cells){const [x,y]=key.split(',').map(Number);const sh=SH[g.cells[key]];if(!sh)continue;
   const T=p=>[ox+(x+p[0])*s,oy+(y+1-p[1])*s];c.beginPath();c.moveTo(...T(sh[0]));
   for(let i=1;i<sh.length;i++){const p=sh[i];if(p[2]===0){const q=sh[(i+1)%sh.length];c.quadraticCurveTo(...T(p),...T(q));i++}else c.lineTo(...T(p))}c.closePath();c.fill()}}
-let painting=0;
-function cellAt(e){const r=ed.getBoundingClientRect();return [Math.floor((e.clientX-r.left)/CS),Math.floor((e.clientY-r.top)/CS)]}
+let painting=0,space=false,panning=null;
+ed.addEventListener('pointerdown',e=>{if(e.button!==1&&!space)return;e.preventDefault();e.stopImmediatePropagation();panning=[e.clientX,e.clientY];ed.setPointerCapture(e.pointerId);ed.style.cursor='grabbing'});
+ed.addEventListener('pointermove',e=>{if(!panning)return;e.stopImmediatePropagation();VIEW.ox+=e.clientX-panning[0];VIEW.oy+=e.clientY-panning[1];panning=[e.clientX,e.clientY];drawEd()});
+const endPan=e=>{if(!panning)return;e.stopImmediatePropagation();panning=null;ed.style.cursor=space?'grab':'crosshair'};
+ed.addEventListener('pointerup',endPan);ed.addEventListener('pointercancel',endPan);
+ed.addEventListener('wheel',e=>{e.preventDefault();const r=ed.getBoundingClientRect(),u=e.deltaMode?16:1;
+  if(e.ctrlKey||e.metaKey)zoomAt(Math.exp(-Math.max(-50,Math.min(50,e.deltaY*u))*.01),e.clientX-r.left,e.clientY-r.top);
+  else{VIEW.ox-=e.deltaX*u;VIEW.oy-=e.deltaY*u;drawEd()}},{passive:false});
+document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;
+  if(e.code==='Space'){e.preventDefault();space=true;if(!panning)ed.style.cursor='grab'}else if(e.key==='0'&&!e.ctrlKey&&!e.metaKey)fitNow()});
+document.addEventListener('keyup',e=>{if(e.code==='Space'){e.preventDefault();space=false;if(!panning)ed.style.cursor='crosshair'}});
+let gsc=1;ed.addEventListener('gesturestart',e=>{e.preventDefault();gsc=1});
+ed.addEventListener('gesturechange',e=>{e.preventDefault();const r=ed.getBoundingClientRect();zoomAt(e.scale/gsc,e.clientX-r.left,e.clientY-r.top);gsc=e.scale});
+zIn.onclick=()=>zoomAt(1.25);zOut.onclick=()=>zoomAt(.8);zFit.onclick=fitNow;
+function cellAt(e){const r=ed.getBoundingClientRect();return [Math.floor((e.clientX-r.left-VIEW.ox)/CS),Math.floor((e.clientY-r.top-(VIEW.oy-P.rows*CS))/CS)]}
 function apply(e){const [x,y]=cellAt(e);const g=P.glyphs[cur];if(x<0||y<0||x>=g.w||y>=P.rows)return;const k=x+','+y;
   if(painting===2)delete g.cells[k];else g.cells[k]=tool;drawEd()}
 ed.addEventListener('pointerdown',e=>{if(P.vec)return vDown(e);painting=(e.button===2||e.shiftKey)?2:1;
@@ -360,11 +392,12 @@ const vPath=(cs,T)=>{const p=new Path2D();cs.forEach(c=>addC(p,c,T));return p};
 function vThumb(x,g){const V=P.vec,s=Math.min(52/(V.asc-V.desc),56/Math.max(g.w,1)),ox=(60-g.w*s)/2;x.fill(vPath(g.m0,p=>[ox+p[0]*s,4+(V.asc-p[1])*s]),'nonzero')}
 function drawVec(){
   const V=P.vec,g=V.g[cur];if(!g)return;
-  const H=560,span=(V.asc-V.desc)*1.5,nw=Math.max(320,Math.round(Math.max(g.w,g.w1||0)*H/span)+120);
-  VW.s=H/span;VW.top=V.asc+(V.asc-V.desc)*.25;if(ed.width!==nw)ed.width=nw;if(ed.height!==H)ed.height=H;
+  setupCanvas();const H=CH;
+  const boxes=[g.m0,g.m1].filter(Boolean).map(bbox).filter(Boolean);
+  fitView('v|'+cur,Math.min(0,...boxes.map(b=>b[0])),Math.min(V.desc,...boxes.map(b=>b[1])),Math.max(g.w,g.w1||0,...boxes.map(b=>b[2])),Math.max(V.asc,...boxes.map(b=>b[3])));
+  VW={s:VIEW.s,pad:VIEW.ox,top:VIEW.oy/VIEW.s};
   const T=p=>[vx(p[0]),vy(p[1])];
-  ctx.fillStyle='#fff';ctx.fillRect(0,0,ed.width,H);ctx.lineWidth=1;ctx.font='11px system-ui';
-  const hl=(y,c,label,dash)=>{ctx.strokeStyle=c;ctx.setLineDash(dash?[5,4]:[]);ctx.beginPath();ctx.moveTo(0,vy(y)+.5);ctx.lineTo(ed.width,vy(y)+.5);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=c;ctx.fillText(label,6,vy(y)-4)};
+  const hl=(y,c,label,dash)=>{ctx.strokeStyle=c;ctx.setLineDash(dash?[5,4]:[]);ctx.beginPath();ctx.moveTo(0,vy(y)+.5);ctx.lineTo(CW,vy(y)+.5);ctx.stroke();ctx.setLineDash([]);ctx.fillStyle=c;ctx.fillText(label,8,vy(y)-4)};
   const vl=(x,c)=>{ctx.strokeStyle=c;ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(vx(x)+.5,0);ctx.lineTo(vx(x)+.5,H);ctx.stroke();ctx.setLineDash([])};
   hl(V.asc,'#7c8db5','Ascender',1);hl(capH(),'#3d63ff','Maiúsculas',1);hl(xH(),'#1a9d5b','Altura x',1);hl(0,'#3d63ff','Linha de base');hl(V.desc,'#7c8db5','Descender',1);
   const a=act(g);vl(0,'#bbb');vl(a?W1(g):g.w,'#bbb');
@@ -387,12 +420,12 @@ function vPanel(){const V=P.vec,g=V.g[cur];
   vpt.textContent='nenhum';ptx.value='';pty.value=''}
 function fillMast(){const prev=vmast.value,m=hasM2();vmast.innerHTML='<option value="0">Mestre 1 (leve)</option>'+(m?'<option value="1">Mestre 2 (pesado)</option>':'');vmast.value=m?prev:'0';if(!vmast.value)vmast.value='0'}
 function setMode(){document.body.classList.toggle('vec',!!P.vec);document.querySelectorAll('.veconly').forEach(e=>e.hidden=!P.vec);document.querySelectorAll('.modonly').forEach(e=>e.hidden=!!P.vec);
-  if(P.vec){if(!P.vec.g[cur])cur=P.vec.order[0];fillMast();hint.textContent='Arraste os pontos · duplo clique no contorno adiciona ponto · Delete remove · T alterna curva/reta · setas movem (Shift = 10x)'}
+  if(P.vec){if(!P.vec.g[cur])cur=P.vec.order[0];fillMast();hint.textContent='Arraste os pontos · duplo clique adiciona · Delete remove · T curva/reta · setas movem · Ctrl/⌘ + rolagem ou pinça: zoom · Espaço + arrastar: mover · 0: ajustar'}
   else{if(!P.glyphs[cur])cur='A';hint.textContent=HINT0}
   fPanel()}
 
 // --- interação ---
-const vPos=e=>{const r=ed.getBoundingClientRect();return[(e.clientX-r.left)*ed.width/r.width,(e.clientY-r.top)*ed.height/r.height]};
+const vPos=e=>{const r=ed.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
 function vHit(px,py){let best=null,bd=110;aC(vG()).forEach((c,ci)=>c.forEach((p,pi)=>{const d=(vx(p[0])-px)**2+(vy(p[1])-py)**2;if(d<bd){bd=d;best={ci,pi}}}));return best}
 function vDown(e){const[px,py]=vPos(e),h=vHit(px,py);if(vall&&h){vdrag=2;vlast=[px,py];ed.setPointerCapture(e.pointerId);return}vall=false;vsel=h;vdrag=!!h;if(vdrag)ed.setPointerCapture(e.pointerId);drawVec()}
 function vMove(e){if(!vdrag)return;if(vdrag===2){const[qx,qy]=vPos(e),dx=Math.round((qx-vlast[0])/VW.s),dy=-Math.round((qy-vlast[1])/VW.s);if(dx||dy){aC(vG()).forEach(c=>c.forEach(p=>{p[0]+=dx;p[1]+=dy}));vlast=[vlast[0]+dx*VW.s,vlast[1]-dy*VW.s];drawVec()}return}const[px,py]=vPos(e),p=aC(vG())[vsel.ci][vsel.pi];p[0]=Math.round((px-VW.pad)/VW.s);p[1]=Math.round(VW.top-py/VW.s);drawVec()}
@@ -659,6 +692,7 @@ bNew.onclick=()=>{if(confirm('Começar um projeto novo? O atual será substituí
 bTTF.onclick=()=>{const f=P.vec?pv.value/1000:(P.fmin+(P.fmax-P.fmin)*pv.value/1000)/100;dl(buildFont(false,f),fname()+'-'+Math.round(f*100)+'.ttf','font/ttf')};
 bVar.onclick=()=>P.vec&&!hasM2()?alert('Gere ou importe o mestre 2 no painel Fonte variável antes de exportar.'):dl(buildFont(true),fname()+'-VF.ttf','font/ttf');
 
+new ResizeObserver(()=>drawEd()).observe(document.querySelector('main'));
 drawIcons();setTheme(localStorage.getItem('fs-theme')||'light');markTools();setMode();buildList();refreshAll();drawEd();updatePreview();
 </script>
 </body>
