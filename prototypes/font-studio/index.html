@@ -14,7 +14,7 @@ header h1{font-size:13px;margin:0 auto 0 0;letter-spacing:.08em}
 button,select,input,textarea{background:var(--p);color:var(--t);border:1px solid var(--b);border-radius:6px;padding:6px 9px;font:inherit}
 button{cursor:pointer}button:hover{background:var(--hov)}button.on{background:var(--a);color:var(--ac);border-color:var(--a)}
 .acc{background:var(--a);color:var(--ac);font-weight:600;border-color:var(--a)}.acc:hover{background:var(--a);opacity:.88}
-input:disabled{opacity:.55}
+input:disabled{opacity:.55}button:disabled{opacity:.4;cursor:default}header button{white-space:nowrap;padding:6px 8px}header{overflow-x:auto}header h1{white-space:nowrap}
 /* esquerda */
 #left{display:flex;flex-direction:column;border-right:1px solid var(--b);min-height:0}
 #qin{margin:10px 10px 8px;width:calc(100% - 20px)}
@@ -64,7 +64,7 @@ small{color:var(--m)}
 </head>
 <body>
 <header><h1>FONT STUDIO · offline</h1>
-<button id="bNew">Novo</button><button id="bOpen">Abrir .json</button><button id="bSave">Salvar .json</button>
+<button id="bUndo" title="Desfazer (Ctrl/⌘ + Z)" disabled>↶ Desfazer</button><button id="bRedo" title="Refazer (Ctrl/⌘ + Shift + Z)" disabled>↷ Refazer</button><button id="bNew">Novo</button><button id="bOpen">Abrir .json</button><button id="bSave">Salvar .json</button>
 <button id="bImp">Importar TTF</button><button id="bTTF">Exportar TTF</button><button id="bVar" class="acc">Exportar fonte variável</button><button id="bTheme">Modo escuro</button>
 <input type="file" id="fIn" accept=".json" hidden><input type="file" id="fTTF" accept=".ttf" hidden><input type="file" id="fTTF2" accept=".ttf" hidden></header>
 
@@ -214,7 +214,8 @@ function ensureP(){P.meta=P.meta||{};if(!P.orig)P.orig=snap(false);if(P.vec&&!P.
 let P=JSON.parse(localStorage.getItem('fontstudio')||'null')||newProject();
 for(const c of CHARS)if(!P.glyphs[c])P.glyphs[c]={w:5,cells:{}};ensureP();
 let cur='A',tool=1,clip=null;
-let ft;const save=()=>{try{localStorage.setItem('fontstudio',JSON.stringify(P))}catch(e){}schedule();clearTimeout(ft);ft=setTimeout(applyFilter,300)};
+let ft;const persist=()=>{try{localStorage.setItem('fontstudio',JSON.stringify(P))}catch(e){}schedule();clearTimeout(ft);ft=setTimeout(applyFilter,300)};
+const save=()=>{record();persist()};
 
 // ================= MÓDULOS =================
 // 1 quadrado, 2-5 triângulos, 6 meio-esq, 7 meio-dir... (coords unitárias, y para cima)
@@ -583,6 +584,37 @@ document.querySelectorAll('[data-mt]').forEach(el=>el.onchange=()=>{const k=el.d
 document.querySelectorAll('[data-vm]').forEach(el=>el.onchange=()=>{(P.meta.vm=P.meta.vm||{})[el.dataset.vm]=Math.round(+el.value||0);save()});
 vmReset.onclick=()=>{delete P.meta.vm;fPanel();save()};
 
+// ================= DESFAZER / REFAZER =================
+// guarda só o que mudou em cada passo (por glifo), para funcionar bem com fontes grandes
+const HIST={undo:[],redo:[],last:null,max:200,merge:false};
+function flat(){const m=new Map(),r={...P};delete r.glyphs;if(P.vec){r.vec={...P.vec};delete r.vec.g;for(const k in P.vec.g)m.set('v'+k,JSON.stringify(P.vec.g[k]))}
+  for(const k in P.glyphs)m.set('g'+k,JSON.stringify(P.glyphs[k]));m.set('root',JSON.stringify(r));return m}
+function record(){if(!HIST.last)return;const now=flat(),d=new Map();
+  for(const k of new Set([...now.keys(),...HIST.last.keys()])){const a=HIST.last.get(k),b=now.get(k);if(a!==b)d.set(k,[a,b])}
+  HIST.last=now;if(!d.size)return;
+  const top=HIST.undo[HIST.undo.length-1];
+  if(HIST.merge&&top&&!HIST.redo.length)for(const[k,[a,b]]of d)top.set(k,[top.has(k)?top.get(k)[0]:a,b]); // tecla segurada = um passo
+  else{HIST.undo.push(d);if(HIST.undo.length>HIST.max)HIST.undo.shift()}
+  HIST.redo=[];histButtons()}
+function histButtons(){bUndo.disabled=!HIST.undo.length;bRedo.disabled=!HIST.redo.length}
+function step(back){if(painting||vdrag||panning)return;const from=back?HIST.undo:HIST.redo,to=back?HIST.redo:HIST.undo,d=from.pop();if(!d)return;
+  const m=HIST.last;for(const[k,v]of d){const x=v[back?0:1];x===undefined?m.delete(k):m.set(k,x)}to.push(d);
+  const wasVec=!!P.vec,order=P.vec?P.vec.order.join(''):'',r=JSON.parse(m.get('root'));r.glyphs={};if(r.vec)r.vec.g={};
+  for(const[k,v]of m){if(k==='root')continue;if(k[0]==='g')r.glyphs[k.slice(1)]=JSON.parse(v);else if(r.vec)r.vec.g[k.slice(1)]=JSON.parse(v)}
+  P=r;vsel=null;vall=false;
+  const ch=[...d.keys()].filter(k=>k[0]===(P.vec?'v':'g')).map(k=>k.slice(1));
+  if(ch.length===1&&hasG(ch[0]))cur=ch[0]; // mostra o glifo alterado
+  bindAll();setMode();
+  if(wasVec!==!!P.vec||order!==(P.vec?P.vec.order.join(''):''))buildList();
+  refreshAll();applyFilter();drawEd();persist();histButtons()}
+bUndo.onclick=()=>step(true);bRedo.onclick=()=>step(false);
+window.addEventListener('keydown',e=>{HIST.merge=e.repeat;
+  if(!(e.ctrlKey||e.metaKey)||e.altKey)return;const k=e.key.toLowerCase();if(k!=='z'&&k!=='y')return;
+  const t=e.target;if(t.tagName==='TEXTAREA'||(t.tagName==='INPUT'&&t.type==='text'))return; // em campos de texto vale o desfazer do navegador
+  e.preventDefault();e.stopImmediatePropagation();if(t.blur&&t!==document.body)t.blur();step(k==='z'&&!e.shiftKey)},true);
+window.addEventListener('keyup',()=>HIST.merge=false,true);
+window.addEventListener('pointerdown',()=>HIST.merge=false,true);
+
 // ================= GERADOR TTF =================
 class W{constructor(){this.a=[]}u8(v){this.a.push(v&255)}u16(v){this.u8(v>>8);this.u8(v)}i16(v){this.u16(v<0?v+65536:v)}u32(v){v=v>>>0;this.u16(v>>>16);this.u16(v&65535)}fx(v){this.u32(Math.round(v*65536))}tag(s){for(const c of s)this.u8(c.charCodeAt(0))}len(){return this.a.length}pad(){while(this.a.length%4)this.a.push(0)}}
 function sum(b){let s=0;for(let i=0;i<b.length;i+=4)s=(s+((b[i]<<24)|((b[i+1]||0)<<16)|((b[i+2]||0)<<8)|(b[i+3]||0)))>>>0;return s}
@@ -693,7 +725,7 @@ bTTF.onclick=()=>{const f=P.vec?pv.value/1000:(P.fmin+(P.fmax-P.fmin)*pv.value/1
 bVar.onclick=()=>P.vec&&!hasM2()?alert('Gere ou importe o mestre 2 no painel Fonte variável antes de exportar.'):dl(buildFont(true),fname()+'-VF.ttf','font/ttf');
 
 new ResizeObserver(()=>drawEd()).observe(document.querySelector('main'));
-drawIcons();setTheme(localStorage.getItem('fs-theme')||'light');markTools();setMode();buildList();refreshAll();drawEd();updatePreview();
+drawIcons();setTheme(localStorage.getItem('fs-theme')||'light');markTools();setMode();buildList();refreshAll();drawEd();updatePreview();HIST.last=flat();
 </script>
 </body>
 </html>
