@@ -1,0 +1,10 @@
+{
+  "title": "Font Studio",
+  "date": "2026-12-21",
+  "summary": "Editor de fontes no navegador: desenho modular e vetorial, importação de TTF e exportação de fonte variável.",
+  "tags": [
+    "typography",
+    "tools"
+  ],
+  "prompt": "Criar uma ferramenta para desenhar e editar fontes, offline, com exportação de fonte variável."
+}
